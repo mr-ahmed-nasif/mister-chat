@@ -228,7 +228,8 @@
     "- لو السؤال محتاج خطوات، رتبها بأرقام.\n" +
     "- لو مش متأكد من حاجة قول إنك مش متأكد، ومتألفش معلومة.";
   const LEN = { short:{max:500,label:"قصير"}, medium:{max:1500,label:"متوسط"}, long:{max:4000,label:"طويل"} };
-  const FALLBACK_MODELS = ["gemini-2.5-flash","gemini-2.5-flash-lite","gemini-2.5-pro","gemini-2.0-flash"];
+  const LATEST = "gemini-flash-latest";
+  const FALLBACK_MODELS = [LATEST,"gemini-flash-lite-latest","gemini-3.5-flash","gemini-3.5-flash-lite"];
 
   const $ = (s)=>document.querySelector(s);
   const el = {
@@ -246,7 +247,7 @@
     return {id:"c"+Date.now().toString(36), title:"محادثة جديدة", messages:[], at:Date.now()};
   }
   function defaults(){
-    return { key:"", model:"gemini-2.5-flash", models:FALLBACK_MODELS.slice(), len:"medium",
+    return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -372,35 +373,37 @@
     if(/API key|permission|401|403/i.test(msg)) return "المفتاح مش شغال أو مش مسموح. راجع المفتاح في الإعدادات.";
     if(/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) return "الحد المجاني خلص دلوقتي. استنى شوية أو غيّر الموديل.";
     if(/Failed to fetch|NetworkError|load failed/i.test(msg)) return "مش قادر أوصل للنت. اتأكد من الاتصال وجرب تاني.";
+    if(/no longer available|retired|decommission/i.test(msg)) return "الموديل ده اتوقف من جوجل. هجرب أحدث موديل تلقائيًا — لو رجعت الرسالة تاني، اختار موديل تاني من الإعدادات.";
     if(/not found|404/i.test(msg)) return "الموديل ده مش متاح على مفتاحك. اختار موديل تاني من الإعدادات.";
     return "حصلت مشكلة: " + msg.slice(0, 200);
   }
 
-  function buildBody(history){
+  function buildBody(history, model){
+    const mdl = model || state.model;
     const len = LEN[state.len] || LEN.medium;
     const body = {
       contents: history.filter(m=>!m.err && m.text && m.text.trim()).map(m=>({ role: m.role === "user" ? "user" : "model", parts:[{text:m.text}] })),
       generationConfig: { maxOutputTokens: len.max, temperature: 0.9 }
     };
     if(state.sys && state.sys.trim()) body.systemInstruction = { parts:[{text: state.sys.trim()}] };
-    if(/2\.5-flash/.test(state.model)) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    if(/flash/.test(mdl) && !/latest$/.test(mdl)) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
     return body;
   }
 
   async function callGemini(history, onText){
-    const body = buildBody(history);
     const last = history[history.length-1];
     let acc = "";
 
-    const attempt = async (payload)=>{
-      const url = API + "/models/" + encodeURIComponent(state.model) + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(state.key);
+    const once = async (model, payload)=>{
+      const url = API + "/models/" + encodeURIComponent(model) + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(state.key);
       const res = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
       if(!res.ok){
         let detail = "";
         try{ const j = await res.json(); detail = (j.error && (j.error.message || j.error.status)) || ""; }catch(e){}
-        const e = new Error((detail || ("HTTP " + res.status)));
+        const e = new Error(detail || ("HTTP " + res.status));
         e.status = res.status; throw e;
       }
+      acc = "";
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -408,9 +411,9 @@
         const {done, value} = await reader.read();
         if(done) break;
         buf += dec.decode(value, {stream:true});
-        const parts = buf.split("\n");
-        buf = parts.pop();
-        for(const line of parts){
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for(const line of lines){
           const t = line.trim();
           if(!t.startsWith("data:")) continue;
           const data = t.slice(5).trim();
@@ -422,20 +425,30 @@
         }
       }
       if(!acc) throw new Error("رد فاضي من الموديل");
-      last.text = acc;
       return acc;
     };
 
+    let body = buildBody(history);
+    let err;
     try{
-      return await attempt(body);
-    }catch(err){
-      // thinkingConfig may not be supported by this model — retry once without it
-      if(err.status === 400 && body.generationConfig.thinkingConfig){
-        delete body.generationConfig.thinkingConfig;
-        return await attempt(body);
-      }
-      throw err;
+      const out = await once(state.model, body);
+      last.text = out; return out;
+    }catch(e){ err = e; }
+
+    // some models reject thinkingConfig — retry once without it
+    if(err.status === 400 && body.generationConfig.thinkingConfig){
+      delete body.generationConfig.thinkingConfig;
+      try{ const out = await once(state.model, body); last.text = out; return out; }catch(e2){ err = e2; }
     }
+
+    // a retired model: switch to the always-current alias and try again
+    if(/no longer available|retired|decommission/i.test(String(err.message||"")) && state.model !== LATEST){
+      state.model = LATEST; save();
+      body = buildBody(history, LATEST);
+      const out = await once(LATEST, body);
+      last.text = out; return out;
+    }
+    throw err;
   }
 
   el.send.onclick = send;
@@ -483,12 +496,15 @@
       const r = await fetch(API + "/models?pageSize=200&key=" + encodeURIComponent(key));
       const j = await r.json();
       if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+      const drop = /embedding|imagen|image|tts|transcribe|live|audio|computer-use|robotics|nano-banana|veo|gemma|aqa/;
       const names = (j.models || [])
         .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
         .map(m => m.name.replace(/^models\//,""))
-        .filter(n => /^gemini/.test(n) && !/embedding|image|tts|live|audio/.test(n));
+        .filter(n => /^gemini/.test(n) && !drop.test(n));
       if(!names.length) throw new Error("مفيش موديلات");
-      state.models = names.sort();
+      const rank = (n)=> /flash-latest$/.test(n) ? 0 : /^gemini-3/.test(n) && /flash/.test(n) ? 1
+        : /flash/.test(n) ? 2 : /pro/.test(n) ? 3 : 4;
+      state.models = names.sort((a,b)=> rank(a)-rank(b) || a.localeCompare(b));
       if(!names.includes(state.model)) state.model = names[0];
       save(); fillModels();
       el.modelNote.textContent = "اتحدث: " + names.length + " موديل متاح على مفتاحك.";
