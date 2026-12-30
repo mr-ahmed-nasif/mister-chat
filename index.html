@@ -322,13 +322,13 @@
     try{ s = JSON.parse(localStorage.getItem(STORE) || "null"); }catch(e){ s = null; }
     const d = defaults();
     if(!s || typeof s !== "object") s = d;
-    const prevVer = s.promptVer;
+    const prevVer = s.promptVer, prevAuto = s.autoVer, prevVoice = s.voiceVer;
     for(const k in d) if(s[k] === undefined) s[k] = d[k];
     if(!Array.isArray(s.chats) || !s.chats.length) s.chats = [blankChat()];
     if(!s.current || !s.chats.some(c=>c.id===s.current)) s.current = s.chats[0].id;
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
-    if(s.autoVer !== 1){ s.autoRead = true; s.autoVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
-    if(s.voiceVer !== 1){ if(!s.voice || s.voice === "Kore") s.voice = "Orus"; s.voiceVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
+    if(prevAuto !== 1){ s.autoRead = true; s.autoVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
+    if(prevVoice !== 1){ if(!s.voice || s.voice === "Kore") s.voice = "Orus"; s.voiceVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
     if(prevVer !== PROMPT_VER){
       const sys = String(s.sys || "");
       if(!sys.trim() || sys.indexOf(LEGACY_PROMPT_HEAD) === 0) s.sys = DEFAULT_PROMPT;
