@@ -371,7 +371,7 @@
     if(m.err) b.style.borderColor = "#7a3b34";
     col.appendChild(b);
 
-    if(m.role !== "user" && !m.err && !m.img && m.text && m.text.trim()){
+    if(m.role !== "user" && !m.err && !m.img && !m.offer && m.text && m.text.trim()){
       const tools = document.createElement("div");
       tools.className = "tools";
       const sp = document.createElement("button");
@@ -615,8 +615,23 @@
     if(!ip) throw new Error("مفيش صورة في الرد");
     return "data:" + (ip.inlineData.mimeType || "image/png") + ";base64," + ip.inlineData.data;
   }
+  async function toEnglishPrompt(prompt){
+    if(!/[\u0600-\u06FF]/.test(prompt)) return prompt;   // already not Arabic
+    try{
+      const url = API + "/models/" + encodeURIComponent(state.model) + ":generateContent?key=" + encodeURIComponent(state.key);
+      const body = { contents:[{ role:"user", parts:[{ text: prompt }] }],
+        systemInstruction:{ parts:[{ text:"Turn the user's image description into one short, concrete English image-generation prompt (max 40 words). Keep names and numbers. Reply with the prompt text only, no quotes, no explanation." }] },
+        generationConfig:{ maxOutputTokens: 120, temperature: 0.4 } };
+      const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+      const j = await r.json();
+      const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+      const en = parts.map(x=>x.text||"").join(" ").trim();
+      return en || prompt;
+    }catch(e){ return prompt; }
+  }
   async function freeImage(prompt){
-    const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(prompt) +
+    const en = await toEnglishPrompt(prompt);
+    const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(en) +
       "?width=768&height=768&nologo=true&seed=" + Math.floor(Math.random()*1e6);
     const r = await fetch(url);
     if(!r.ok) throw new Error("HTTP " + r.status);
