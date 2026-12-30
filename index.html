@@ -92,6 +92,9 @@
   }
   #send:disabled{opacity:.45}
   .hint{font-size:11px;color:var(--muted);text-align:center;margin:6px 0 0}
+  .playbar{display:block;width:calc(100% - 4px);margin:0 auto 8px;padding:11px;border-radius:12px;border:none;
+    background:linear-gradient(145deg,var(--gold),#c99b3d);color:#1a1206;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+  .playbar[hidden]{display:none}
   .sheet{
     position:absolute;inset:0;background:var(--bg);z-index:20;display:none;flex-direction:column;
     overflow-y:auto;padding:14px;padding-top:calc(14px + env(safe-area-inset-top));
@@ -167,6 +170,7 @@
       <textarea id="input" rows="1" placeholder="اكتب رسالتك…"></textarea>
       <button id="send" title="إرسال">↑</button>
     </div>
+    <button id="playBar" class="playbar" hidden>🔊 اضغط عشان تسمع الرد</button>
     <p class="hint" id="hint">يعمل بمفتاحك المجاني من Google AI Studio</p>
   </footer>
 
@@ -203,6 +207,16 @@
       <label for="voiceSel">صوت المساعد</label>
       <select id="voiceSel"></select>
       <div class="note">الصوت بيتولّد من Gemini TTS — شغال على المفتاح المجاني. دوس «🔊 اسمع» تحت أي رد.</div>
+    </div>
+
+    <div class="field">
+      <label for="myVoiceInput">اصنع صوتك (مجاني)</label>
+      <textarea id="myVoiceInput" placeholder="وصف الصوت اللي عايزه…"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="makeVoiceBtn">اصنع الصوت</button>
+        <button class="btn ghost" id="clearVoiceBtn">امسح</button>
+      </div>
+      <div class="note" id="voiceNote">جوجل بتعمل صوت من وصف مكتوب (مجاني على مفتاحك). استنساخ صوتك انت شخصيًا مش متاح على الفري تير — محتاج تفعيل فاتورة عند جوجل.</div>
     </div>
 
     <div class="field">
@@ -282,10 +296,13 @@
     settings:$("#settings"), chats:$("#chats"), keyInput:$("#keyInput"), modelSel:$("#modelSel"),
     modelNote:$("#modelNote"), sysPrompt:$("#sysPrompt"), lenSeg:$("#lenSeg"), chatList:$("#chatList"),
     toast:$("#toast"), hint:$("#hint"), imgBtn:$("#imgBtn"),
-    voiceSel:$("#voiceSel"), autoSeg:$("#autoSeg"), imgSrcSel:$("#imgSrcSel")
+    voiceSel:$("#voiceSel"), autoSeg:$("#autoSeg"), imgSrcSel:$("#imgSrcSel"), playBar:$("#playBar"),
+    myVoiceInput:$("#myVoiceInput"), makeVoiceBtn:$("#makeVoiceBtn"), clearVoiceBtn:$("#clearVoiceBtn"), voiceNote:$("#voiceNote")
   };
-  const VOICES = ["Kore","Puck","Zephyr","Charon","Aoede","Sulafat","Algieba","Sadaltager","Achird","Leda"];
+  const VOICES = ["Orus","Kore","Puck","Zephyr","Charon","Aoede","Sulafat","Algieba","Sadaltager","Achird","Leda","Fenrir","Iapetus","Alnilam"];
   const IMG_MODEL = "gemini-3.1-flash-lite-image";
+  const DEFAULT_VOICE_DESC = "صوت راجل مصري في الأربعينات، مدرس، دافي وواضح، بيتكلم بهدوء وبطء مناسب للشرح.";
+  const DEFAULT_VOICE_NOTE = "جوجل بتعمل صوت من وصف مكتوب (مجاني على مفتاحك). استنساخ صوتك انت شخصيًا مش متاح على الفري تير — محتاج تفعيل فاتورة عند جوجل.";
   const TTS_MODEL = "gemini-3.8-flash-lite-tts";
 
   // ---------- state ----------
@@ -297,7 +314,7 @@
   }
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
-             voice:"Kore", autoRead:false, imgSource:"gemini",
+             voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"gemini",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -310,6 +327,8 @@
     if(!Array.isArray(s.chats) || !s.chats.length) s.chats = [blankChat()];
     if(!s.current || !s.chats.some(c=>c.id===s.current)) s.current = s.chats[0].id;
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
+    if(s.autoVer !== 1){ s.autoRead = true; s.autoVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
+    if(s.voiceVer !== 1){ if(!s.voice || s.voice === "Kore") s.voice = "Orus"; s.voiceVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
     if(prevVer !== PROMPT_VER){
       const sys = String(s.sys || "");
       if(!sys.trim() || sys.indexOf(LEGACY_PROMPT_HEAD) === 0) s.sys = DEFAULT_PROMPT;
@@ -560,14 +579,30 @@
   // ---------- voice (Gemini TTS) ----------
   const audioCache = new Map();
   let currentAudio = null;
+  let pendingSrc = null;
+  function armPending(src){
+    pendingSrc = src;
+    if(el.playBar) el.playBar.hidden = false;
+  }
   function playAudio(src){
     try{
       if(currentAudio){ currentAudio.pause(); }
       currentAudio = new Audio(src);
+      if(el.playBar) el.playBar.hidden = true;
       const p = currentAudio.play();
-      if(p && p.catch) p.catch(()=> toast("المتصفح منع التشغيل — دوس تاني"));
-    }catch(e){ toast("مش قادر أشغّل الصوت"); }
+      if(p && p.catch) p.catch(()=> armPending(src));   // browser blocked autoplay
+    }catch(e){ armPending(src); }
   }
+  el.playBar.onclick = ()=>{
+    const s = pendingSrc; pendingSrc = null; el.playBar.hidden = true;
+    if(s) playAudio(s);
+  };
+  document.addEventListener("pointerdown", (e)=>{
+    if(!pendingSrc) return;
+    if(e.target && e.target.id === "playBar") return;
+    const s = pendingSrc; pendingSrc = null; el.playBar.hidden = true;
+    playAudio(s);
+  }, true);
   async function speak(text, btn){
     if(!state.key){ openSettings(); toast("حط مفتاح Gemini الأول"); return; }
     const t = (text || "").trim();
@@ -580,7 +615,8 @@
       const body = {
         contents:[{ role:"user", parts:[{ text: t.slice(0, 2500) }] }],
         generationConfig:{ responseModalities:["AUDIO"],
-          speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: state.voice || "Kore" } } } }
+          speechConfig: state.myVoice ? { voiceConfig:{ voice: state.myVoice } }
+            : { voiceConfig:{ prebuiltVoiceConfig:{ voiceName: state.voice || "Orus" } } } }
       };
       const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
       const j = await r.json();
@@ -711,6 +747,11 @@
     });
     [...el.autoSeg.children].forEach(b=> b.classList.toggle("on", (b.dataset.auto === "1") === !!state.autoRead));
     el.imgSrcSel.value = state.imgSource || "gemini";
+    if(!el.myVoiceInput.value) el.myVoiceInput.value = state.myVoiceDesc || DEFAULT_VOICE_DESC;
+    el.voiceNote.textContent = state.myVoice
+      ? "صوتك المصمم شغال دلوقتي (" + state.myVoice + "). أي رد هيتقرا بيه."
+      : DEFAULT_VOICE_NOTE;
+    el.clearVoiceBtn.style.display = state.myVoice ? "" : "none";
     el.settings.classList.add("open");
   }
   function fillModels(){
@@ -734,10 +775,47 @@
     state.autoRead = b.dataset.auto === "1";
     [...el.autoSeg.children].forEach(x=> x.classList.toggle("on", x === b));
   };
+  el.makeVoiceBtn.onclick = async ()=>{
+    const desc = el.myVoiceInput.value.trim();
+    if(!desc){ toast("اكتب وصف الصوت الأول"); return; }
+    if(!state.key){ toast("حط مفتاح Gemini الأول"); return; }
+    const oldTxt = el.makeVoiceBtn.textContent;
+    el.makeVoiceBtn.disabled = true; el.makeVoiceBtn.textContent = "بيصنع الصوت…";
+    el.voiceNote.textContent = "بيصنع الصوت… ممكن ياخد لحد دقيقة.";
+    try{
+      const r = await fetch(API + "/voices?key=" + encodeURIComponent(state.key), {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ type:"prompted", store:true, prompted:{ input: desc } })
+      });
+      const j = await r.json();
+      if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+      if(!j.id) throw new Error("مفيش صوت رجع من جوجل");
+      state.myVoice = j.id; state.myVoiceDesc = desc; save();
+      el.voiceNote.textContent = "تم ✓ الصوت اتصنع وشغال على كل الردود.";
+      el.clearVoiceBtn.style.display = "";
+      if(j.sample_audio && j.sample_audio.data)
+        playAudio("data:" + (j.sample_audio.mime_type || "audio/wav") + ";base64," + j.sample_audio.data);
+    }catch(err){
+      const msg = String((err && err.message) || err);
+      el.voiceNote.textContent = /paid|tier|PERMISSION/i.test(msg)
+        ? "الحاجة دي محتاجة تفعيل فاتورة عند جوجل (مش متاحة مجانًا)."
+        : ("مش قادر: " + msg.slice(0, 160));
+    }finally{
+      el.makeVoiceBtn.disabled = false; el.makeVoiceBtn.textContent = oldTxt;
+    }
+  };
+  el.clearVoiceBtn.onclick = ()=>{
+    state.myVoice = null; save();
+    el.voiceNote.textContent = DEFAULT_VOICE_NOTE;
+    el.clearVoiceBtn.style.display = "none";
+    toast("رجع للصوت الافتراضي");
+  };
+
   $("#saveSettings").onclick = ()=>{
     state.key = el.keyInput.value.trim();
     state.model = el.modelSel.value || state.model;
     state.sys = el.sysPrompt.value;
+    if(el.voiceSel.value && el.voiceSel.value !== state.voice) state.myVoice = null;
     state.voice = el.voiceSel.value || state.voice;
     state.imgSource = el.imgSrcSel.value || state.imgSource;
     save(); closeSheets(); render();
