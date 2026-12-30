@@ -55,6 +55,20 @@
   .bubble a{color:var(--gold)}
   .bubble strong{color:#fff}
   .meta{font-size:11px;color:var(--muted);margin-top:6px;text-align:left;direction:ltr}
+  .msg .col{max-width:88%;display:flex;flex-direction:column;gap:4px}
+  .msg.user .col{align-items:flex-end}
+  .msg.bot .col{align-items:flex-start}
+  .msg .col .bubble{max-width:100%}
+  .tools{display:flex;gap:6px}
+  .tool{background:#0e1a2e;border:1px solid var(--line);color:var(--muted);border-radius:9px;padding:4px 10px;font-size:12.5px;font-family:inherit;cursor:pointer}
+  .tool:active{background:var(--card2)}
+  .tool:disabled{opacity:.6}
+  .genimg{max-width:100%;border-radius:12px;display:block}
+  .imgmsg .bubble{padding:5px;background:var(--card2)}
+  .choice{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+  .choice button{background:#1d3459;border:1px solid var(--gold-dim);color:var(--text);border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+  #imgBtn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--gold);font-size:17px;flex:none;cursor:pointer;display:grid;place-items:center}
+  #imgBtn:disabled{opacity:.5}
   .empty{padding:26px 16px;text-align:center;color:var(--muted)}
   .empty h2{color:var(--text);font-size:19px;margin:0 0 6px}
   .empty p{margin:0 0 18px;font-size:14px}
@@ -149,6 +163,7 @@
 
   <footer>
     <div class="composer">
+      <button id="imgBtn" title="توليد صورة">🖼</button>
       <textarea id="input" rows="1" placeholder="اكتب رسالتك…"></textarea>
       <button id="send" title="إرسال">↑</button>
     </div>
@@ -182,6 +197,29 @@
         <button data-len="medium">متوسط</button>
         <button data-len="long">طويل</button>
       </div>
+    </div>
+
+    <div class="field">
+      <label for="voiceSel">صوت المساعد</label>
+      <select id="voiceSel"></select>
+      <div class="note">الصوت بيتولّد من Gemini TTS — شغال على المفتاح المجاني. دوس «🔊 اسمع» تحت أي رد.</div>
+    </div>
+
+    <div class="field">
+      <label>قراءة الردود تلقائيًا</label>
+      <div class="seg" id="autoSeg">
+        <button data-auto="0">مقفول</button>
+        <button data-auto="1">مفتوح</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="imgSrcSel">مصدر الصور</label>
+      <select id="imgSrcSel">
+        <option value="gemini">Gemini (على الفري تير: ٠ صورة في اليوم)</option>
+        <option value="free">مصدر مجاني من غير مفتاح</option>
+      </select>
+      <div class="note">جوجل مش بتسمح بتوليد صور على الحد المجاني. المصدر المجاني بيبعت وصف الصورة لخدمة تانية غير جوجل.</div>
     </div>
 
     <div class="field">
@@ -236,8 +274,12 @@
     log:$("#log"), input:$("#input"), send:$("#send"), title:$("#title"), subtitle:$("#subtitle"),
     settings:$("#settings"), chats:$("#chats"), keyInput:$("#keyInput"), modelSel:$("#modelSel"),
     modelNote:$("#modelNote"), sysPrompt:$("#sysPrompt"), lenSeg:$("#lenSeg"), chatList:$("#chatList"),
-    toast:$("#toast"), hint:$("#hint")
+    toast:$("#toast"), hint:$("#hint"), imgBtn:$("#imgBtn"),
+    voiceSel:$("#voiceSel"), autoSeg:$("#autoSeg"), imgSrcSel:$("#imgSrcSel")
   };
+  const VOICES = ["Kore","Puck","Zephyr","Charon","Aoede","Sulafat","Algieba","Sadaltager","Achird","Leda"];
+  const IMG_MODEL = "gemini-3.1-flash-lite-image";
+  const TTS_MODEL = "gemini-3.8-flash-lite-tts";
 
   // ---------- state ----------
   let state = load();
@@ -248,6 +290,7 @@
   }
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium",
+             voice:"Kore", autoRead:false, imgSource:"gemini",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -261,7 +304,19 @@
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
     return s;
   }
-  function save(){ try{ localStorage.setItem(STORE, JSON.stringify(state)); }catch(e){ toast("مش قادر أحفظ — مساحة المتصفح مليانة"); } }
+  function save(){
+    const write = ()=> localStorage.setItem(STORE, JSON.stringify(state));
+    try{ write(); return; }catch(e){}
+    // out of space: drop stored images, newest last, until it fits
+    let dropped = 0;
+    const all = [];
+    for(const c of state.chats) for(const m of c.messages) if(m.img) all.push(m);
+    for(const m of all){
+      delete m.img; dropped++;
+      try{ write(); toast("مسحت " + dropped + " صورة قديمة عشان المساحة"); return; }catch(e){}
+    }
+    toast("مش قادر أحفظ — مساحة المتصفح مليانة");
+  }
   function chat(){ return state.chats.find(c=>c.id===state.current) || state.chats[0]; }
 
   // ---------- helpers ----------
@@ -305,12 +360,38 @@
   }
   function bubble(m, i){
     const row = document.createElement("div");
-    row.className = "msg " + (m.role === "user" ? "user" : "bot");
+    row.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.img ? " imgmsg" : "");
+    const col = document.createElement("div");
+    col.className = "col";
     const b = document.createElement("div");
     b.className = "bubble";
-    b.innerHTML = m.role === "user" ? esc(m.text) : (md(m.text) || '<span class="typing"><i></i><i></i><i></i></span>');
+    if(m.role === "user") b.innerHTML = esc(m.text);
+    else if(m.img) b.innerHTML = '<img class="genimg" src="' + m.img + '" alt="صورة">';
+    else b.innerHTML = md(m.text) || '<span class="typing"><i></i><i></i><i></i></span>';
     if(m.err) b.style.borderColor = "#7a3b34";
-    row.appendChild(b);
+    col.appendChild(b);
+
+    if(m.role !== "user" && !m.err && !m.img && m.text && m.text.trim()){
+      const tools = document.createElement("div");
+      tools.className = "tools";
+      const sp = document.createElement("button");
+      sp.className = "tool"; sp.textContent = "🔊 اسمع";
+      sp.onclick = ()=> speak(m.text, sp);
+      tools.appendChild(sp);
+      col.appendChild(tools);
+    }
+
+    if(m.offer){
+      const ch = document.createElement("div");
+      ch.className = "choice";
+      const a = document.createElement("button"); a.textContent = "استخدم مصدر مجاني";
+      a.onclick = ()=>{ state.imgSource = "free"; save(); useFree(m); };
+      const bno = document.createElement("button"); bno.textContent = "بلاش";
+      bno.onclick = ()=>{ m.offer = false; m.text = "تمام، مش هولّد صور."; save(); render(); };
+      ch.appendChild(a); ch.appendChild(bno); col.appendChild(ch);
+    }
+
+    row.appendChild(col);
     return row;
   }
   function appendBubble(m){
@@ -358,6 +439,10 @@
       });
       target.innerHTML = md(c.messages[c.messages.length-1].text);
       save(); render();
+      if(state.autoRead && state.key){
+        const lastText = c.messages[c.messages.length-1].text;
+        if(lastText && lastText.trim()) speak(lastText, {disabled:true, textContent:"🔊"});
+      }
     }catch(err){
       c.messages.pop();
       target.innerHTML = md("⚠️ " + friendly(err));
@@ -458,7 +543,126 @@
     throw err;
   }
 
+  // ---------- voice (Gemini TTS) ----------
+  const audioCache = new Map();
+  let currentAudio = null;
+  function playAudio(src){
+    try{
+      if(currentAudio){ currentAudio.pause(); }
+      currentAudio = new Audio(src);
+      const p = currentAudio.play();
+      if(p && p.catch) p.catch(()=> toast("المتصفح منع التشغيل — دوس تاني"));
+    }catch(e){ toast("مش قادر أشغّل الصوت"); }
+  }
+  async function speak(text, btn){
+    if(!state.key){ openSettings(); toast("حط مفتاح Gemini الأول"); return; }
+    const t = (text || "").trim();
+    if(!t) return;
+    if(audioCache.has(t)){ playAudio(audioCache.get(t)); return; }
+    const label = btn && btn.textContent;
+    if(btn){ btn.disabled = true; btn.textContent = "⏳"; }
+    try{
+      const url = API + "/models/" + TTS_MODEL + ":generateContent?key=" + encodeURIComponent(state.key);
+      const body = {
+        contents:[{ role:"user", parts:[{ text: t.slice(0, 2500) }] }],
+        generationConfig:{ responseModalities:["AUDIO"],
+          speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: state.voice || "Kore" } } } }
+      };
+      const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+      const j = await r.json();
+      if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+      const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+      const ap = parts.find(x=> x.inlineData);
+      if(!ap) throw new Error("مفيش صوت في الرد");
+      const src = "data:" + (ap.inlineData.mimeType || "audio/wav") + ";base64," + ap.inlineData.data;
+      audioCache.set(t, src);
+      playAudio(src);
+    }catch(err){
+      toast(friendly(err));
+    }finally{
+      if(btn && label){ btn.disabled = false; btn.textContent = label; }
+    }
+  }
+
+  // ---------- images ----------
+  function shrinkImage(blob, max){
+    return new Promise((resolve, reject)=>{
+      const img = new Image();
+      const url = URL.createObjectURL(blob);
+      img.onload = ()=>{
+        try{
+          const sc = Math.min(1, max / Math.max(img.width, img.height));
+          const cv = document.createElement("canvas");
+          cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+          cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+          URL.revokeObjectURL(url);
+          resolve(cv.toDataURL("image/jpeg", 0.82));
+        }catch(e){ URL.revokeObjectURL(url); reject(e); }
+      };
+      img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error("الصورة مش قابلة للقراءة")); };
+      img.src = url;
+    });
+  }
+  async function geminiImage(prompt){
+    const url = API + "/models/" + IMG_MODEL + ":generateContent?key=" + encodeURIComponent(state.key);
+    const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ contents:[{ role:"user", parts:[{ text: prompt }] }],
+        generationConfig:{ responseModalities:["IMAGE"] } }) });
+    const j = await r.json();
+    if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+    const ps = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    const ip = ps.find(x=> x.inlineData);
+    if(!ip) throw new Error("مفيش صورة في الرد");
+    return "data:" + (ip.inlineData.mimeType || "image/png") + ";base64," + ip.inlineData.data;
+  }
+  async function freeImage(prompt){
+    const url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(prompt) +
+      "?width=768&height=768&nologo=true&seed=" + Math.floor(Math.random()*1e6);
+    const r = await fetch(url);
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    if(!/^image\//.test(blob.type)) throw new Error("مفيش صورة راجعة");
+    return await shrinkImage(blob, 768);
+  }
+  async function renderImage(prompt, msg){
+    try{
+      const dataUrl = state.imgSource === "free" ? await freeImage(prompt) : await geminiImage(prompt);
+      msg.text = ""; msg.img = dataUrl; msg.offer = false; save(); render();
+    }catch(err){
+      const m = String(err && err.message || err);
+      if(state.imgSource === "gemini" && /0 requests per day|Free Tier|quota|429|RESOURCE_EXHAUSTED/i.test(m)){
+        msg.text = "توليد الصور في جيمناي على المفتاح المجاني = ٠ صورة في اليوم (جوجل بتطلب تفعيل فاتورة). أجيبها من مصدر مجاني تاني؟";
+        msg.offer = true; save(); render(); return;
+      }
+      msg.text = "⚠️ " + friendly(err); msg.err = true; save(); render();
+    }
+  }
+  function useFree(msg){
+    msg.offer = false; msg.text = "بصوّر…"; save(); render();
+    renderImage(msg.prompt || "", msg);
+  }
+  async function makeImage(){
+    let prompt = el.input.value.trim();
+    const c = chat();
+    if(prompt){ appendBubble({ role:"user", text: prompt }); el.input.value = ""; autoGrow(); }
+    else {
+      const lastUser = [...c.messages].reverse().find(x=> x.role === "user");
+      prompt = lastUser ? lastUser.text : "";
+    }
+    if(!prompt){ toast("اكتب وصف الصورة الأول"); return; }
+    if(state.imgSource === "gemini" && !state.key){ openSettings(); toast("حط مفتاح Gemini الأول"); return; }
+    const msg = { role:"model", text:"بصوّر…", prompt: prompt };
+    appendBubble(msg);
+    if(!c.title || c.title === "محادثة جديدة") c.title = "صورة: " + prompt.slice(0, 24);
+    save(); render();
+    const live = chat().messages[chat().messages.length-1];
+    live.prompt = prompt;
+    el.imgBtn.disabled = true;
+    try{ await renderImage(prompt, live); } finally { el.imgBtn.disabled = false; }
+  }
+
   el.send.onclick = send;
+  el.imgBtn.onclick = makeImage;
   el.input.addEventListener("keydown", (e)=>{
     if(e.key === "Enter" && !e.shiftKey && window.innerWidth > 720){ e.preventDefault(); send(); }
   });
@@ -469,6 +673,15 @@
     el.sysPrompt.value = state.sys;
     fillModels();
     [...el.lenSeg.children].forEach(b=> b.classList.toggle("on", b.dataset.len === state.len));
+    el.voiceSel.innerHTML = "";
+    VOICES.forEach(v=>{
+      const o = document.createElement("option");
+      o.value = v; o.textContent = v;
+      if(v === state.voice) o.selected = true;
+      el.voiceSel.appendChild(o);
+    });
+    [...el.autoSeg.children].forEach(b=> b.classList.toggle("on", (b.dataset.auto === "1") === !!state.autoRead));
+    el.imgSrcSel.value = state.imgSource || "gemini";
     el.settings.classList.add("open");
   }
   function fillModels(){
@@ -487,10 +700,17 @@
     state.len = b.dataset.len;
     [...el.lenSeg.children].forEach(x=> x.classList.toggle("on", x === b));
   };
+  el.autoSeg.onclick = (e)=>{
+    const b = e.target.closest("button[data-auto]"); if(!b) return;
+    state.autoRead = b.dataset.auto === "1";
+    [...el.autoSeg.children].forEach(x=> x.classList.toggle("on", x === b));
+  };
   $("#saveSettings").onclick = ()=>{
     state.key = el.keyInput.value.trim();
     state.model = el.modelSel.value || state.model;
     state.sys = el.sysPrompt.value;
+    state.voice = el.voiceSel.value || state.voice;
+    state.imgSource = el.imgSrcSel.value || state.imgSource;
     save(); closeSheets(); render();
     toast("اتحفظ ✓");
   };
