@@ -230,8 +230,8 @@
     <div class="field">
       <label for="imgSrcSel">مصدر الصور</label>
       <select id="imgSrcSel">
-        <option value="gemini">Gemini (على الفري تير: ٠ صورة في اليوم)</option>
-        <option value="free">مصدر مجاني من غير مفتاح</option>
+        <option value="free">مصدر مجاني من غير مفتاح (شغال)</option>
+        <option value="gemini">Gemini (مش متاح على الفري تير — ٠ صورة في اليوم)</option>
       </select>
       <div class="note">جوجل مش بتسمح بتوليد صور على الحد المجاني. المصدر المجاني بيبعت وصف الصورة لخدمة تانية غير جوجل.</div>
     </div>
@@ -314,7 +314,7 @@
   }
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
-             voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"gemini",
+             voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"free", imgVer:1,
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -322,12 +322,13 @@
     try{ s = JSON.parse(localStorage.getItem(STORE) || "null"); }catch(e){ s = null; }
     const d = defaults();
     if(!s || typeof s !== "object") s = d;
-    const prevVer = s.promptVer, prevAuto = s.autoVer, prevVoice = s.voiceVer;
+    const prevVer = s.promptVer, prevAuto = s.autoVer, prevVoice = s.voiceVer, prevImg = s.imgVer;
     for(const k in d) if(s[k] === undefined) s[k] = d[k];
     if(!Array.isArray(s.chats) || !s.chats.length) s.chats = [blankChat()];
     if(!s.current || !s.chats.some(c=>c.id===s.current)) s.current = s.chats[0].id;
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
     if(prevAuto !== 1){ s.autoRead = true; s.autoVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
+    if(prevImg !== 1){ s.imgSource = "free"; s.imgVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
     if(prevVoice !== 1){ if(!s.voice || s.voice === "Kore") s.voice = "Orus"; s.voiceVer = 1; try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){} }
     if(prevVer !== PROMPT_VER){
       const sys = String(s.sys || "");
