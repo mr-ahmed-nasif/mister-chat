@@ -305,11 +305,12 @@
     try{ s = JSON.parse(localStorage.getItem(STORE) || "null"); }catch(e){ s = null; }
     const d = defaults();
     if(!s || typeof s !== "object") s = d;
+    const prevVer = s.promptVer;
     for(const k in d) if(s[k] === undefined) s[k] = d[k];
     if(!Array.isArray(s.chats) || !s.chats.length) s.chats = [blankChat()];
     if(!s.current || !s.chats.some(c=>c.id===s.current)) s.current = s.chats[0].id;
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
-    if(s.promptVer !== PROMPT_VER){
+    if(prevVer !== PROMPT_VER){
       const sys = String(s.sys || "");
       if(!sys.trim() || sys.indexOf(LEGACY_PROMPT_HEAD) === 0) s.sys = DEFAULT_PROMPT;
       s.promptVer = PROMPT_VER;
