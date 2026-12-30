@@ -379,7 +379,7 @@
   function buildBody(history){
     const len = LEN[state.len] || LEN.medium;
     const body = {
-      contents: history.filter(m=>!m.err).map(m=>({ role: m.role === "user" ? "user" : "model", parts:[{text:m.text}] })),
+      contents: history.filter(m=>!m.err && m.text && m.text.trim()).map(m=>({ role: m.role === "user" ? "user" : "model", parts:[{text:m.text}] })),
       generationConfig: { maxOutputTokens: len.max, temperature: 0.9 }
     };
     if(state.sys && state.sys.trim()) body.systemInstruction = { parts:[{text: state.sys.trim()}] };
@@ -417,9 +417,8 @@
           if(!data || data === "[DONE]") continue;
           let j; try{ j = JSON.parse(data); }catch(e){ continue; }
           const cand = j.candidates && j.candidates[0];
-          const ps = cand && cand.parts;
+          const ps = cand && cand.content && cand.content.parts;
           if(ps) for(const p of ps) if(p.text){ acc += p.text; onText(acc); }
-          if(cand && cand.finishReason && cand.finishReason !== "STOP" && !acc){ /* ignore */ }
         }
       }
       if(!acc) throw new Error("رد فاضي من الموديل");
