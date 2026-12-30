@@ -260,11 +260,18 @@
   "use strict";
   const API = "https://generativelanguage.googleapis.com/v1beta";
   const STORE = "mister_chat_v1";
+  const PROMPT_VER = 2;
+  const LEGACY_PROMPT_HEAD = "انت مساعد شخصي ذكي وسريع. المستخدم اسمه مستر أحمد ناصف";
   const DEFAULT_PROMPT = "انت مساعد شخصي ذكي وسريع. المستخدم اسمه مستر أحمد ناصف، مدرس علوم ورياضيات في مصر.\n" +
     "- اتكلم بالعامية المصرية دايماً، وناديه «مستر».\n" +
     "- خليك مباشر ومختصر، من غير مقدمات ولا حشو.\n" +
     "- لو السؤال محتاج خطوات، رتبها بأرقام.\n" +
-    "- لو مش متأكد من حاجة قول إنك مش متأكد، ومتألفش معلومة.";
+    "- لو مش متأكد من حاجة قول إنك مش متأكد، ومتألفش معلومة.\n" +
+    "- التطبيق اللي انت شغال جواه فيه زرار «🔊 اسمع» تحت كل رد، بيقرا الرد بصوت عالي.\n" +
+    "- وفيه زرار «🖼» في شريط الكتابة، بيولّد صورة من الوصف اللي بيتكتب.\n" +
+    "- لو المستر طلب إنك تتكلم بصوت أو تقرا حاجة، قوله: اكتب الرد وبعدين دوس «🔊 اسمع» تحت الرد. متقولش إنك مش قادر تولّد صوت.\n" +
+    "- لو طلب صورة أو رسمة، ساعده يكتب وصف واضح للصورة، وقوله يدوس زرار «🖼». متقولش إنك مش قادر تولّد صور.\n" +
+    "- لو طلب صورة، اكتب الوصف في سطر لوحده عشان ينسخه بسهولة.";
   const LEN = { short:{max:500,label:"قصير"}, medium:{max:1500,label:"متوسط"}, long:{max:4000,label:"طويل"} };
   const LATEST = "gemini-flash-lite-latest";
   const FALLBACK_MODELS = [LATEST,"gemini-3.5-flash-lite","gemini-flash-latest","gemini-3.5-flash"];
@@ -289,7 +296,7 @@
     return {id:"c"+Date.now().toString(36), title:"محادثة جديدة", messages:[], at:Date.now()};
   }
   function defaults(){
-    return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium",
+    return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
              voice:"Kore", autoRead:false, imgSource:"gemini",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
@@ -302,6 +309,12 @@
     if(!Array.isArray(s.chats) || !s.chats.length) s.chats = [blankChat()];
     if(!s.current || !s.chats.some(c=>c.id===s.current)) s.current = s.chats[0].id;
     if(!Array.isArray(s.models) || !s.models.length) s.models = FALLBACK_MODELS.slice();
+    if(s.promptVer !== PROMPT_VER){
+      const sys = String(s.sys || "");
+      if(!sys.trim() || sys.indexOf(LEGACY_PROMPT_HEAD) === 0) s.sys = DEFAULT_PROMPT;
+      s.promptVer = PROMPT_VER;
+      try{ localStorage.setItem(STORE, JSON.stringify(s)); }catch(e){}
+    }
     return s;
   }
   function save(){
