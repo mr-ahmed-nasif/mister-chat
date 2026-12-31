@@ -400,7 +400,7 @@
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
              voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"free", imgVer:1, imgConsent:false,
-             groqKey:"", orKey:"", groqModel:"", orModel:"", tasks:[], decisions:[], tab:"chat",
+             groqKey:"", orKey:"", groqModel:"", orModel:"", orFree:[], tasks:[], decisions:[], tab:"chat",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -655,11 +655,18 @@
       { "Authorization": "Bearer " + state.groqKey });
   }
   async function callOpenRouter(onText){
-    const model = state.orModel || "meta-llama/llama-3.3-70b-instruct:free";
-    const body = { model, stream:true, temperature:0.8, max_tokens: lenMax(),
-      messages: [{ role:"system", content: state.sys || "" }].concat(historyFor("openrouter")) };
-    return await streamFetch(OR_URL + "/chat/completions", body, onText, extractOpenAI,
-      { "Authorization": "Bearer " + state.orKey, "HTTP-Referer": "https://mister-chat-lake.vercel.app", "X-Title": "Mister Chat" });
+    const primary = state.orModel || "google/gemma-4-31b-it:free";
+    const headers = { "Authorization": "Bearer " + state.orKey, "HTTP-Referer": "https://mister-chat-lake.vercel.app", "X-Title": "Mister Chat" };
+    const make = (model)=>({ model, stream:true, temperature:0.8, max_tokens: lenMax(),
+      messages: [{ role:"system", content: state.sys || "" }].concat(historyFor("openrouter")) });
+    try{
+      return await streamFetch(OR_URL + "/chat/completions", make(primary), onText, extractOpenAI, headers);
+    }catch(err){
+      const alt = (state.orFree || []).find(id=> id !== primary && /gemma|glm|nemotron|llama|qwen/i.test(id));
+      if(!alt) throw err;
+      state.orModel = alt; save();
+      return await streamFetch(OR_URL + "/chat/completions", make(alt), onText, extractOpenAI, headers);
+    }
   }
   async function callProvider(id, onText){
     if(id === "gemini") return await callGeminiRoom(onText);
@@ -690,8 +697,11 @@
           const p = m.pricing || {};
           return String(p.prompt) === "0" && String(p.completion) === "0";
         }).map(m=> m.id);
-        const pref = free.find(id=> /:free$/.test(id) && /llama/i.test(id)) || free.find(id=> /:free$/.test(id)) || free[0];
+        const pref = free.find(id=> /gemma-4/i.test(id)) || free.find(id=> /glm/i.test(id))
+          || free.find(id=> /nemotron-3-ultra/i.test(id)) || free.find(id=> /llama/i.test(id))
+          || free.find(id=> /qwen/i.test(id)) || free.find(id=> /:free$/.test(id)) || free[0];
         state.orModel = pref || "";
+        state.orFree = free.slice(0, 8);
         notes.push("OpenRouter شغال ✓ (" + (state.orModel || "مفيش موديل مجاني") + ")");
       }catch(e){ notes.push("OpenRouter: " + String(e.message || e).slice(0, 90)); }
     }
