@@ -79,6 +79,14 @@
     padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bottom));
     background:linear-gradient(0deg,#0b1220,#0d1728);border-top:1px solid var(--line);
   }
+  .chipsrow{display:flex;gap:6px;overflow-x:auto;padding:0 2px 8px;scrollbar-width:none}
+  .chipsrow::-webkit-scrollbar{display:none}
+  .pchip{flex:none;background:#101d33;border:1px solid var(--line);color:var(--muted);border-radius:14px;
+    padding:5px 11px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+  .pchip.on{color:var(--gold);border-color:var(--gold-dim);background:#1a2740}
+  .pchip:disabled{opacity:.4}
+  .who{font-size:11.5px;font-weight:700;color:var(--gold);margin:0 2px 2px;letter-spacing:.3px}
+  .msg.bot .col .who{align-self:flex-start}
   .composer{display:flex;align-items:flex-end;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px 6px 6px 10px}
   #input{
     flex:1;background:none;border:none;color:var(--text);font:inherit;font-size:16px;
@@ -165,6 +173,7 @@
   <div id="log"></div>
 
   <footer>
+    <div class="chipsrow" id="chipsRow"></div>
     <div class="composer">
       <button id="imgBtn" title="توليد صورة">🖼</button>
       <textarea id="input" rows="1" placeholder="اكتب رسالتك…"></textarea>
@@ -201,6 +210,22 @@
         <button data-len="medium">متوسط</button>
         <button data-len="long">طويل</button>
       </div>
+    </div>
+
+    <div class="field">
+      <label for="groqKey">مفتاح Groq (مجاني)</label>
+      <input id="groqKey" type="password" placeholder="gsk_..." autocomplete="off" dir="ltr">
+      <div class="note">من console.groq.com/keys — مجاني. بيدي موديلات Llama و Qwen و GPT-OSS.</div>
+    </div>
+
+    <div class="field">
+      <label for="orKey">مفتاح OpenRouter (مجاني)</label>
+      <input id="orKey" type="password" placeholder="sk-or-v1-..." autocomplete="off" dir="ltr">
+      <div class="note">من openrouter.ai/keys — مجاني. التطبيق بيستخدم الموديلات المجانية بس (اللي آخرها :free).</div>
+    </div>
+
+    <div class="row" style="margin-bottom:16px">
+      <button class="btn" id="testKeys">اختبر المفاتيح</button>
     </div>
 
     <div class="field">
@@ -297,7 +322,8 @@
     modelNote:$("#modelNote"), sysPrompt:$("#sysPrompt"), lenSeg:$("#lenSeg"), chatList:$("#chatList"),
     toast:$("#toast"), hint:$("#hint"), imgBtn:$("#imgBtn"),
     voiceSel:$("#voiceSel"), autoSeg:$("#autoSeg"), imgSrcSel:$("#imgSrcSel"), playBar:$("#playBar"),
-    myVoiceInput:$("#myVoiceInput"), makeVoiceBtn:$("#makeVoiceBtn"), clearVoiceBtn:$("#clearVoiceBtn"), voiceNote:$("#voiceNote")
+    myVoiceInput:$("#myVoiceInput"), makeVoiceBtn:$("#makeVoiceBtn"), clearVoiceBtn:$("#clearVoiceBtn"), voiceNote:$("#voiceNote"),
+    groqKey:$("#groqKey"), orKey:$("#orKey"), chipsRow:$("#chipsRow"), testKeys:$("#testKeys")
   };
   const VOICES = ["Orus","Kore","Puck","Zephyr","Charon","Aoede","Sulafat","Algieba","Sadaltager","Achird","Leda","Fenrir","Iapetus","Alnilam"];
   const IMG_MODEL = "gemini-3.1-flash-lite-image";
@@ -315,6 +341,7 @@
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
              voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"free", imgVer:1, imgConsent:false,
+             groqKey:"", orKey:"", groqModel:"", orModel:"",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -390,6 +417,7 @@
     } else {
       c.messages.forEach((m,i)=> el.log.appendChild(bubble(m, i)));
     }
+    renderChips();
     scrollDown();
   }
   function bubble(m, i){
@@ -397,6 +425,12 @@
     row.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.img ? " imgmsg" : "");
     const col = document.createElement("div");
     col.className = "col";
+    if(m.role !== "user" && m.provider){
+      const w = document.createElement("div");
+      w.className = "who";
+      w.textContent = providerLabel(m.provider);
+      col.appendChild(w);
+    }
     const b = document.createElement("div");
     b.className = "bubble";
     if(m.role === "user") b.innerHTML = esc(m.text);
@@ -455,46 +489,217 @@
   }
   el.input.addEventListener("input", autoGrow);
 
-  async function send(){
-    const text = el.input.value.trim();
-    if(!text || busy) return;
-    if(!state.key){
-      openSettings();
-      toast("حط مفتاح Gemini الأول");
-      return;
+  // ---------- model room ----------
+  const PROVIDERS = [
+    { id:"gemini", label:"Gemini", aliases:["@gemini","@جيمناي","@جيميني"] },
+    { id:"groq", label:"Groq", aliases:["@groq","@جروق","@جروك"] },
+    { id:"openrouter", label:"OpenRouter", aliases:["@openrouter","@openrouter","@أوبن راوتر","@اوپن راوتر","@اورن راوتر"] }
+  ];
+  const GROQ_URL = "https://api.groq.com/openai/v1";
+  const OR_URL = "https://openrouter.ai/api/v1";
+  function hasKey(id){
+    if(id === "gemini") return !!state.key;
+    if(id === "groq") return !!state.groqKey;
+    if(id === "openrouter") return !!state.orKey;
+    return false;
+  }
+  function availableProviders(){ return PROVIDERS.filter(p=> hasKey(p.id)).map(p=> p.id); }
+  function parseTargets(text){
+    const low = String(text || "").toLowerCase();
+    if(low.indexOf("@الكل") >= 0 || low.indexOf("@all") >= 0) return availableProviders();
+    const hits = [];
+    PROVIDERS.forEach(p=>{ if(p.aliases.some(a=> low.indexOf(a) >= 0)) hits.push(p.id); });
+    if(hits.length) return hits;
+    return hasKey("gemini") ? ["gemini"] : availableProviders().slice(0, 1);
+  }
+  function stripMentions(text){
+    const t = String(text || "").replace(/@[\w\u0600-\u06FF]+/g, " ").replace(/\s+/g, " ").trim();
+    return t || String(text || "").trim();
+  }
+  function providerLabel(id){ const p = PROVIDERS.find(x=> x.id === id); return p ? p.label : id; }
+  function historyFor(id){
+    const out = [];
+    chat().messages.forEach(m=>{
+      if(!m.text || !m.text.trim() || m.err || m.img) return;
+      if(m.role === "user") out.push({ role:"user", content: m.text });
+      else if(m.role === "model" && m.provider === id) out.push({ role:"assistant", content: m.text });
+    });
+    return out;
+  }
+  async function streamFetch(url, body, onDelta, extract, extraHeaders){
+    const headers = Object.assign({ "Content-Type":"application/json" }, extraHeaders || {});
+    const res = await fetch(url, { method:"POST", headers, body: JSON.stringify(body) });
+    if(!res.ok){
+      let detail = "";
+      try{ const j = await res.json(); detail = (j.error && (j.error.message || j.error.status)) || ""; }catch(e){}
+      const e = new Error(detail || ("HTTP " + res.status));
+      e.status = res.status; throw e;
     }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", acc = "";
+    while(true){
+      const { done, value } = await reader.read();
+      if(done) break;
+      buf += dec.decode(value, { stream:true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for(const line of lines){
+        const t = line.trim();
+        if(!t.startsWith("data:")) continue;
+        const data = t.slice(5).trim();
+        if(!data || data === "[DONE]") continue;
+        let j; try{ j = JSON.parse(data); }catch(e){ continue; }
+        const piece = extract(j);
+        if(piece){ acc += piece; onDelta(acc); }
+      }
+    }
+    if(!acc) throw new Error("رد فاضي من الموديل");
+    return acc;
+  }
+  const extractGemini = (j)=>{
+    const c = j.candidates && j.candidates[0];
+    const ps = c && c.content && c.content.parts;
+    return ps ? ps.map(x=> x.text || "").join("") : "";
+  };
+  const extractOpenAI = (j)=>{
+    const ch = j.choices && j.choices[0];
+    return (ch && ch.delta && ch.delta.content) || "";
+  };
+  function lenMax(){ return (LEN[state.len] || LEN.medium).max; }
+  async function callGeminiRoom(onText){
+    const contents = historyFor("gemini").map(m=>({ role: m.role === "user" ? "user" : "model", parts:[{ text: m.content }] }));
+    const body = { contents, generationConfig:{ maxOutputTokens: lenMax(), temperature: 0.9 } };
+    if(state.sys && state.sys.trim()) body.systemInstruction = { parts:[{ text: state.sys.trim() }] };
+    if(/flash/.test(state.model) && !/latest$/.test(state.model)) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    const url = API + "/models/" + encodeURIComponent(state.model) + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(state.key);
+    try{
+      return await streamFetch(url, body, onText, extractGemini);
+    }catch(err){
+      if(err.status === 400 && body.generationConfig.thinkingConfig){
+        delete body.generationConfig.thinkingConfig;
+        return await streamFetch(url, body, onText, extractGemini);
+      }
+      if(/no longer available|retired|decommission/i.test(String(err.message || "")) && state.model !== LATEST){
+        state.model = LATEST; save();
+        const url2 = API + "/models/" + encodeURIComponent(LATEST) + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(state.key);
+        return await streamFetch(url2, { contents, generationConfig:{ maxOutputTokens: lenMax(), temperature: 0.9 }, systemInstruction: body.systemInstruction }, onText, extractGemini);
+      }
+      throw err;
+    }
+  }
+  async function callGroq(onText){
+    const model = state.groqModel || "llama-3.3-70b-versatile";
+    const body = { model, stream:true, temperature:0.8, max_tokens: lenMax(),
+      messages: [{ role:"system", content: state.sys || "" }].concat(historyFor("groq")) };
+    return await streamFetch(GROQ_URL + "/chat/completions", body, onText, extractOpenAI,
+      { "Authorization": "Bearer " + state.groqKey });
+  }
+  async function callOpenRouter(onText){
+    const model = state.orModel || "meta-llama/llama-3.3-70b-instruct:free";
+    const body = { model, stream:true, temperature:0.8, max_tokens: lenMax(),
+      messages: [{ role:"system", content: state.sys || "" }].concat(historyFor("openrouter")) };
+    return await streamFetch(OR_URL + "/chat/completions", body, onText, extractOpenAI,
+      { "Authorization": "Bearer " + state.orKey, "HTTP-Referer": "https://mister-chat-lake.vercel.app", "X-Title": "Mister Chat" });
+  }
+  async function callProvider(id, onText){
+    if(id === "gemini") return await callGeminiRoom(onText);
+    if(id === "groq") return await callGroq(onText);
+    if(id === "openrouter") return await callOpenRouter(onText);
+    throw new Error("موديل غير معروف");
+  }
+  async function refreshProviders(){
+    const notes = [];
+    if(state.groqKey){
+      try{
+        const r = await fetch(GROQ_URL + "/models", { headers:{ "Authorization": "Bearer " + state.groqKey } });
+        const j = await r.json();
+        if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+        const ids = (j.data || []).map(m=> m.id)
+          .filter(id=> !/whisper|tts|guard|embed|orpheus|distil-whisper/i.test(id));
+        const pref = ids.find(id=> /llama-3\.3-70b/i.test(id)) || ids.find(id=> /llama/i.test(id)) || ids.find(id=> /qwen/i.test(id)) || ids[0];
+        state.groqModel = pref || "";
+        notes.push("Groq شغال ✓ (" + (state.groqModel || "مفيش موديل") + ")");
+      }catch(e){ notes.push("Groq: " + String(e.message || e).slice(0, 90)); }
+    }
+    if(state.orKey){
+      try{
+        const r = await fetch(OR_URL + "/models");
+        const j = await r.json();
+        if(!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+        const free = (j.data || []).filter(m=>{
+          const p = m.pricing || {};
+          return String(p.prompt) === "0" && String(p.completion) === "0";
+        }).map(m=> m.id);
+        const pref = free.find(id=> /:free$/.test(id) && /llama/i.test(id)) || free.find(id=> /:free$/.test(id)) || free[0];
+        state.orModel = pref || "";
+        notes.push("OpenRouter شغال ✓ (" + (state.orModel || "مفيش موديل مجاني") + ")");
+      }catch(e){ notes.push("OpenRouter: " + String(e.message || e).slice(0, 90)); }
+    }
+    save();
+    return notes.join(" · ") || "مفيش مفاتيح";
+  }
+  function renderChips(){
+    if(!el.chipsRow) return;
+    el.chipsRow.innerHTML = "";
+    PROVIDERS.forEach(p=>{
+      const b = document.createElement("button");
+      b.className = "pchip" + (hasKey(p.id) ? " on" : "");
+      b.textContent = "@" + p.label;
+      b.disabled = !hasKey(p.id);
+      b.onclick = ()=> insertMention("@" + p.label);
+      el.chipsRow.appendChild(b);
+    });
+    const all = document.createElement("button");
+    all.className = "pchip" + (availableProviders().length > 1 ? " on" : "");
+    all.textContent = "@الكل";
+    all.disabled = availableProviders().length < 2;
+    all.onclick = ()=> insertMention("@الكل");
+    el.chipsRow.appendChild(all);
+  }
+  function insertMention(t){
+    const cur = el.input.value;
+    if(cur.indexOf(t) < 0) el.input.value = (t + " " + cur).trim();
+    el.input.focus(); autoGrow();
+  }
+
+  async function send(){
+    const raw = el.input.value.trim();
+    if(!raw || busy) return;
+    const targets = parseTargets(raw).filter(hasKey);
+    if(!targets.length){ openSettings(); toast("حط مفتاح واحد على الأقل"); return; }
     const c = chat();
     el.input.value = ""; autoGrow();
-    appendBubble({role:"user", text:text});
-    if(!c.title || c.title === "محادثة جديدة" || c.messages.length === 1){
-      c.title = text.slice(0, 34);
-    }
+    appendBubble({ role:"user", text: raw });
+    if(!c.title || c.title === "محادثة جديدة" || c.messages.length === 1) c.title = raw.slice(0, 34);
     c.at = Date.now(); save(); render();
 
-    busy = true; el.send.disabled = true; el.subtitle.textContent = "بيكتب…";
-    const node = appendBubble({role:"model", text:""});
-    const target = node.querySelector(".bubble");
+    busy = true; el.send.disabled = true;
+    el.subtitle.textContent = targets.length > 1 ? ("بيسأل " + targets.length + " موديلات…") : "بيكتب…";
 
-    try{
-      await callGemini(c.messages, (chunk)=>{
-        if(!chunk) return;
-        target.innerHTML = md(chunk);
-        scrollDown();
-      });
-      target.innerHTML = md(c.messages[c.messages.length-1].text);
-      save(); render();
-      if(state.autoRead && state.key){
-        const lastText = c.messages[c.messages.length-1].text;
-        if(lastText && lastText.trim()) speak(lastText, {disabled:true, textContent:"🔊"});
+    const jobs = targets.map(id=>{
+      const msg = { role:"model", text:"", provider:id };
+      const node = appendBubble(msg);
+      return { id, msg, target: node.querySelector(".bubble") };
+    });
+    save();
+
+    let firstDone = false;
+    await Promise.all(jobs.map(async (job)=>{
+      try{
+        const out = await callProvider(job.id, (chunk)=>{ job.target.innerHTML = md(chunk); scrollDown(); });
+        job.msg.text = out;
+        job.target.innerHTML = md(out);
+        if(!firstDone && state.autoRead){ firstDone = true; speak(out, { disabled:true, textContent:"🔊" }); }
+      }catch(err){
+        job.msg.err = true;
+        job.msg.text = "⚠️ " + friendly(err);
+        job.target.innerHTML = md(job.msg.text);
+        job.target.style.borderColor = "#7a3b34";
       }
-    }catch(err){
-      c.messages.pop();
-      target.innerHTML = md("⚠️ " + friendly(err));
-      target.style.borderColor = "#7a3b34";
-      save();
-    }finally{
-      busy = false; el.send.disabled = false; el.subtitle.textContent = state.model || "جاهز";
-    }
+    }));
+    save(); render();
+    busy = false; el.send.disabled = false; el.subtitle.textContent = state.model || "جاهز";
   }
 
   function friendly(err){
@@ -754,6 +959,8 @@
   // ---------- settings ----------
   function openSettings(){
     el.keyInput.value = state.key;
+    el.groqKey.value = state.groqKey || "";
+    el.orKey.value = state.orKey || "";
     el.sysPrompt.value = state.sys;
     fillModels();
     [...el.lenSeg.children].forEach(b=> b.classList.toggle("on", b.dataset.len === state.len));
@@ -794,6 +1001,17 @@
     state.autoRead = b.dataset.auto === "1";
     [...el.autoSeg.children].forEach(x=> x.classList.toggle("on", x === b));
   };
+  el.testKeys.onclick = async ()=>{
+    state.groqKey = el.groqKey.value.trim();
+    state.orKey = el.orKey.value.trim();
+    save();
+    el.hint.textContent = "بختبر المفاتيح…";
+    const msg = await refreshProviders();
+    el.hint.textContent = msg;
+    renderChips();
+    toast("خلص الاختبار");
+  };
+
   el.makeVoiceBtn.onclick = async ()=>{
     const desc = el.myVoiceInput.value.trim();
     if(!desc){ toast("اكتب وصف الصوت الأول"); return; }
@@ -837,8 +1055,14 @@
     if(el.voiceSel.value && el.voiceSel.value !== state.voice) state.myVoice = null;
     state.voice = el.voiceSel.value || state.voice;
     state.imgSource = el.imgSrcSel.value || state.imgSource;
-    save(); closeSheets(); render();
-    toast("اتحفظ ✓");
+    const newGroq = el.groqKey.value.trim(), newOr = el.orKey.value.trim();
+    const keysChanged = (newGroq !== (state.groqKey || "")) || (newOr !== (state.orKey || ""));
+    state.groqKey = newGroq; state.orKey = newOr;
+    save(); render();
+    if(keysChanged && (newGroq || newOr)){
+      toast("بختبر المفاتيح…");
+      refreshProviders().then(msg=>{ el.hint.textContent = msg; toast("خلص الاختبار"); });
+    } else { closeSheets(); toast("اتحفظ ✓"); }
   };
   $("#resetPrompt").onclick = ()=>{ el.sysPrompt.value = DEFAULT_PROMPT; toast("رجعت الافتراضي — اضغط حفظ"); };
   $("#refreshModels").onclick = async ()=>{
