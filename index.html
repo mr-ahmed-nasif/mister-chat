@@ -136,6 +136,29 @@
   .btn.danger{color:var(--danger)}
   .sheethead{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
   .sheethead h3{margin:0}
+  .view{flex:1;overflow-y:auto;padding:14px 12px 4px}
+  .vhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .vhead h3{margin:0;font-size:17px}
+  .addbtn{background:#1d3459;border:1px solid var(--gold-dim);color:var(--text);border-radius:11px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+  .vform{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px}
+  .vform input,.vform select{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:10px;color:var(--text);font:inherit;font-size:14px;padding:10px;margin-bottom:8px}
+  .cards{list-style:none;padding:0;margin:0}
+  .cards li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+  .cards .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .cards .ttl{flex:1;font-size:14.5px;font-weight:600}
+  .st{font-size:11.5px;padding:3px 9px;border-radius:10px;border:1px solid var(--line);cursor:pointer;white-space:nowrap}
+  .st.todo{color:#9fb0cc}
+  .st.doing{color:#e0b654;border-color:var(--gold-dim);background:#1a2740}
+  .st.done{color:#6fcf97;border-color:#2f6b4f}
+  .who2{font-size:11px;color:var(--muted)}
+  .why{font-size:12.5px;color:var(--muted);margin:2px 0 6px}
+  .choice{font-size:13.5px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin-bottom:8px}
+  .acts{display:flex;gap:7px;flex-wrap:wrap}
+  .acts button{background:#101d33;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:6px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+  .tabbar{display:flex;border-top:1px solid var(--line);background:#0d1728;padding-bottom:env(safe-area-inset-bottom)}
+  .tabbar button{flex:1;background:none;border:none;color:var(--muted);font:inherit;font-size:12.5px;padding:11px 4px;cursor:pointer}
+  .tabbar button.on{color:var(--gold);font-weight:700}
+  .emptyv{color:var(--muted);font-size:13.5px;text-align:center;padding:26px 10px}
   .toast{
     position:fixed;bottom:88px;right:50%;transform:translateX(50%);
     background:#1d3459;border:1px solid var(--gold-dim);color:var(--text);
@@ -291,6 +314,38 @@
     <ul class="chatlist" id="chatList"></ul>
   </div>
 
+  <section class="view" id="viewTasks" hidden>
+    <div class="vhead"><h3>المهام</h3><button class="addbtn" id="addTaskBtn">＋ مهمة</button></div>
+    <div class="vform" id="taskForm" hidden>
+      <input id="taskTitle" placeholder="اسم المهمة">
+      <select id="taskOwner"></select>
+      <select id="taskStatus">
+        <option value="todo">لسه</option>
+        <option value="doing">شغالة</option>
+        <option value="done">خلصت</option>
+      </select>
+      <div class="row"><button class="btn primary" id="taskSave">حفظ</button><button class="btn ghost" id="taskCancel">إلغاء</button></div>
+    </div>
+    <ul class="cards" id="taskList"></ul>
+  </section>
+
+  <section class="view" id="viewDecisions" hidden>
+    <div class="vhead"><h3>قرارات مستنية</h3><button class="addbtn" id="addDecBtn">＋ قرار</button></div>
+    <div class="vform" id="decForm" hidden>
+      <input id="decTitle" placeholder="وصف القرار">
+      <input id="decWhy" placeholder="سبب الاختيار">
+      <input id="decChoice" placeholder="الاختيار في سطر">
+      <div class="row"><button class="btn primary" id="decSave">حفظ</button><button class="btn ghost" id="decCancel">إلغاء</button></div>
+    </div>
+    <ul class="cards" id="decList"></ul>
+  </section>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="chat" class="on">المحادثات</button>
+    <button data-tab="tasks">المهام</button>
+    <button data-tab="decisions">القرارات</button>
+  </nav>
+
   <div class="toast" id="toast"></div>
 </div>
 
@@ -323,7 +378,11 @@
     toast:$("#toast"), hint:$("#hint"), imgBtn:$("#imgBtn"),
     voiceSel:$("#voiceSel"), autoSeg:$("#autoSeg"), imgSrcSel:$("#imgSrcSel"), playBar:$("#playBar"),
     myVoiceInput:$("#myVoiceInput"), makeVoiceBtn:$("#makeVoiceBtn"), clearVoiceBtn:$("#clearVoiceBtn"), voiceNote:$("#voiceNote"),
-    groqKey:$("#groqKey"), orKey:$("#orKey"), chipsRow:$("#chipsRow"), testKeys:$("#testKeys")
+    groqKey:$("#groqKey"), orKey:$("#orKey"), chipsRow:$("#chipsRow"), testKeys:$("#testKeys"),
+    viewTasks:$("#viewTasks"), viewDecisions:$("#viewDecisions"), taskList:$("#taskList"), decList:$("#decList"),
+    taskForm:$("#taskForm"), decForm:$("#decForm"), taskTitle:$("#taskTitle"), taskOwner:$("#taskOwner"),
+    taskStatus:$("#taskStatus"), decTitle:$("#decTitle"), decWhy:$("#decWhy"), decChoice:$("#decChoice"),
+    tabbar:$("#tabbar")
   };
   const VOICES = ["Orus","Kore","Puck","Zephyr","Charon","Aoede","Sulafat","Algieba","Sadaltager","Achird","Leda","Fenrir","Iapetus","Alnilam"];
   const IMG_MODEL = "gemini-3.1-flash-lite-image";
@@ -341,7 +400,7 @@
   function defaults(){
     return { key:"", model:LATEST, models:FALLBACK_MODELS.slice(), len:"medium", promptVer:PROMPT_VER,
              voice:"Orus", autoRead:true, autoVer:1, voiceVer:1, myVoice:null, imgSource:"free", imgVer:1, imgConsent:false,
-             groqKey:"", orKey:"", groqModel:"", orModel:"",
+             groqKey:"", orKey:"", groqModel:"", orModel:"", tasks:[], decisions:[], tab:"chat",
              sys:DEFAULT_PROMPT, chats:[blankChat()], current:null };
   }
   function load(){
@@ -792,6 +851,107 @@
     throw err;
   }
 
+  // ---------- tasks & decisions ----------
+  const STATUS = { todo:"لسه", doing:"شغالة", done:"خلصت" };
+  function uid(){ return "x" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function ownerLabel(o){ return o === "me" ? "أنا" : providerLabel(o); }
+  function switchTab(t){
+    state.tab = t; save();
+    el.log.hidden = t !== "chat";
+    el.viewTasks.hidden = t !== "tasks";
+    el.viewDecisions.hidden = t !== "decisions";
+    el.chipsRow.hidden = t !== "chat";
+    document.querySelector(".composer").hidden = t !== "chat";
+    document.getElementById("hint").hidden = t !== "chat";
+    if(t !== "chat") el.playBar.hidden = true;
+    [...el.tabbar.children].forEach(b=> b.classList.toggle("on", b.dataset.tab === t));
+    if(t === "tasks") renderTasks();
+    if(t === "decisions") renderDecisions();
+    if(t === "chat") scrollDown();
+  }
+  function renderTasks(){
+    el.taskList.innerHTML = "";
+    if(!state.tasks.length){
+      el.taskList.innerHTML = '<div class="emptyv">مفيش مهام لسه. دوس «＋ مهمة».</div>';
+      return;
+    }
+    state.tasks.forEach(t=>{
+      const li = document.createElement("li");
+      const top = document.createElement("div"); top.className = "top";
+      const ttl = document.createElement("div"); ttl.className = "ttl"; ttl.textContent = t.title;
+      const st = document.createElement("button"); st.className = "st " + t.status; st.textContent = STATUS[t.status] || "لسه";
+      st.onclick = ()=>{ t.status = t.status === "todo" ? "doing" : t.status === "doing" ? "done" : "todo"; save(); renderTasks(); };
+      const del = document.createElement("button"); del.className = "st"; del.textContent = "✕";
+      del.onclick = ()=>{ state.tasks = state.tasks.filter(x=> x.id !== t.id); save(); renderTasks(); };
+      top.appendChild(ttl); top.appendChild(st); top.appendChild(del);
+      const who = document.createElement("div"); who.className = "who2"; who.textContent = "المسؤول: " + ownerLabel(t.owner);
+      li.appendChild(top); li.appendChild(who);
+      el.taskList.appendChild(li);
+    });
+  }
+  function renderDecisions(){
+    el.decList.innerHTML = "";
+    const list = state.decisions;
+    if(!list.length){
+      el.decList.innerHTML = '<div class="emptyv">مفيش قرارات مستنية.</div>';
+      return;
+    }
+    list.forEach(d=>{
+      const li = document.createElement("li");
+      const top = document.createElement("div"); top.className = "top";
+      const ttl = document.createElement("div"); ttl.className = "ttl"; ttl.textContent = d.title;
+      const st = document.createElement("span"); st.className = "st " + (d.status === "pending" ? "doing" : "done");
+      st.textContent = d.status === "pending" ? "مستني" : "اتقرر";
+      top.appendChild(ttl); top.appendChild(st);
+      li.appendChild(top);
+      if(d.why){ const w = document.createElement("div"); w.className = "why"; w.textContent = "ليه: " + d.why; li.appendChild(w); }
+      if(d.choice){ const c = document.createElement("div"); c.className = "choice"; c.textContent = "الاختيار: " + d.choice; li.appendChild(c); }
+      const acts = document.createElement("div"); acts.className = "acts";
+      const ch = document.createElement("button"); ch.textContent = "تغيير الاختيار";
+      ch.onclick = ()=>{
+        const v = prompt("الاختيار الجديد:", d.choice || "");
+        if(v === null) return;
+        d.choice = v.trim(); d.status = "pending"; save(); renderDecisions(); toast("اتحدّث");
+      };
+      const back = document.createElement("button"); back.textContent = "رجّعه معلّق";
+      back.onclick = ()=>{ d.status = "pending"; save(); renderDecisions(); };
+      const del = document.createElement("button"); del.textContent = "مسح";
+      del.onclick = ()=>{ state.decisions = state.decisions.filter(x=> x.id !== d.id); save(); renderDecisions(); };
+      acts.appendChild(ch); acts.appendChild(back); acts.appendChild(del);
+      li.appendChild(acts);
+      el.decList.appendChild(li);
+    });
+  }
+  function ownerOptions(){
+    el.taskOwner.innerHTML = "";
+    const me = document.createElement("option"); me.value = "me"; me.textContent = "أنا"; el.taskOwner.appendChild(me);
+    PROVIDERS.forEach(p=>{
+      const o = document.createElement("option"); o.value = p.id; o.textContent = p.label;
+      if(!hasKey(p.id)) o.textContent = p.label + " (مفيش مفتاح)";
+      el.taskOwner.appendChild(o);
+    });
+  }
+  document.getElementById("addTaskBtn").onclick = ()=>{ el.taskForm.hidden = false; ownerOptions(); el.taskTitle.value = ""; el.taskTitle.focus(); };
+  document.getElementById("taskCancel").onclick = ()=>{ el.taskForm.hidden = true; };
+  document.getElementById("taskSave").onclick = ()=>{
+    const title = el.taskTitle.value.trim();
+    if(!title){ toast("اكتب اسم المهمة"); return; }
+    state.tasks.push({ id:uid(), title, owner: el.taskOwner.value || "me", status: el.taskStatus.value || "todo", at: Date.now() });
+    save(); el.taskForm.hidden = true; renderTasks(); toast("اتضافت ✓");
+  };
+  document.getElementById("addDecBtn").onclick = ()=>{ el.decForm.hidden = false; el.decTitle.value = ""; el.decWhy.value = ""; el.decChoice.value = ""; el.decTitle.focus(); };
+  document.getElementById("decCancel").onclick = ()=>{ el.decForm.hidden = true; };
+  document.getElementById("decSave").onclick = ()=>{
+    const title = el.decTitle.value.trim();
+    if(!title){ toast("اكتب وصف القرار"); return; }
+    state.decisions.push({ id:uid(), title, why: el.decWhy.value.trim(), choice: el.decChoice.value.trim(), status:"pending", at: Date.now() });
+    save(); el.decForm.hidden = true; renderDecisions(); toast("اتضاف ✓");
+  };
+  el.tabbar.onclick = (e)=>{
+    const b = e.target.closest("button[data-tab]"); if(!b) return;
+    switchTab(b.dataset.tab);
+  };
+
   // ---------- voice (Gemini TTS) ----------
   const audioCache = new Map();
   let currentAudio = null;
@@ -1135,6 +1295,7 @@
   // ---------- boot ----------
   if(!state.key) setTimeout(()=>{ el.hint.textContent = "اضغط ⚙ وحط مفتاحك المجاني عشان نبدأ"; }, 100);
   render();
+  switchTab(state.tab || "chat");
 })();
 </script>
 </body>
